@@ -351,9 +351,17 @@ func (a *DesktopApp) handleKeyShortcuts(c *ui.Context) {
 	keyN := c.Shortcut(0, ui.KeyN) || c.Shortcut(ui.Shift, ui.KeyN)
 	keyP := c.Shortcut(0, ui.KeyP) || c.Shortcut(ui.Shift, ui.KeyP)
 	keyEsc := c.Shortcut(0, ui.KeyEscape)
+	keyS := c.Shortcut(0, ui.KeyS) || c.Shortcut(ui.Shift, ui.KeyS)
 
 	if keyEsc && a.activeTab == 4 {
 		a.activeTab = a.fullViewPrevTab
+		return
+	}
+
+	if keyS && a.activeTab == 4 {
+		if a.fullViewPath != "" {
+			a.pivotToCandidate(a.fullViewPath)
+		}
 		return
 	}
 
@@ -769,6 +777,12 @@ func (a *DesktopApp) viewSearchTab(c *ui.Context) {
 
 								// Actions row: single row with icons and hover tooltips
 								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+									pivotBtn := ui.Button(c, "🔍").Grow(1).Tooltip("Search Similar (Use as Query Image)")
+									if a.searchRunning {
+										pivotBtn.Disabled(true)
+									} else if pivotBtn.Clicked() {
+										a.pivotToCandidate(m.Path)
+									}
 									if ui.Button(c, "⛶").Grow(1).Tooltip("Full View").Clicked() {
 										a.openFullView(m.Path)
 									}
@@ -807,6 +821,12 @@ func (a *DesktopApp) viewSearchTab(c *ui.Context) {
 							ui.Text(c, filepath.Base(m.Path)).Bold().TextColor(t.Text).Width(160)
 							ui.Text(c, m.Path).FontSize(11).TextColor(t.TextMuted).Grow(1)
 
+							pivotBtn := ui.Button(c, "🔍 Similar").Tooltip("Search Similar (Use as Query Image)")
+							if a.searchRunning {
+								pivotBtn.Disabled(true)
+							} else if pivotBtn.Clicked() {
+								a.pivotToCandidate(m.Path)
+							}
 							if ui.Button(c, "⛶ Full View").Tooltip("Full View").Clicked() {
 								a.openFullView(m.Path)
 							}
@@ -880,6 +900,12 @@ func (a *DesktopApp) viewComparisonTab(c *ui.Context) {
 				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 					ui.Text(c, "CANDIDATE MATCH").Bold().FontSize(11).TextColor(ui.Hex("#16a34a"))
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						pivotBtn := ui.Button(c, "🔍 Search Similar").Tooltip("Search Similar (Use as Query Image)")
+						if a.searchRunning {
+							pivotBtn.Disabled(true)
+						} else if pivotBtn.Clicked() {
+							a.pivotToCandidate(a.compareMatchPath)
+						}
 						if ui.Button(c, "Show in Finder").Clicked() {
 							a.showInFileFinder(a.compareMatchPath)
 						}
@@ -973,6 +999,14 @@ func (a *DesktopApp) viewFullViewTab(c *ui.Context) {
 				toolbar.Opacity(0).IgnoreInput(true)
 			}
 			toolbar.Children(func() {
+				if a.fullViewPath != "" {
+					pivotBtn := ui.Button(c, "🔍").Height(28).Tooltip("Search Similar (S)")
+					if a.searchRunning {
+						pivotBtn.Disabled(true)
+					} else if pivotBtn.Clicked() {
+						a.pivotToCandidate(a.fullViewPath)
+					}
+				}
 				if ui.Button(c, "🎲").Height(28).Tooltip("Another random (R)").Clicked() {
 					go a.fullViewPickRandom()
 				}
@@ -1198,6 +1232,12 @@ func (a *DesktopApp) viewClustersTab(c *ui.Context) {
 											ui.Text(c, "KEEP (ORIGINAL)").Bold().FontSize(10).TextColor(ui.Hex("#166534"))
 										})
 										ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+											pivotBtn := ui.Button(c, "🔍").Tooltip("Search Similar (Use as Query Image)")
+											if a.searchRunning {
+												pivotBtn.Disabled(true)
+											} else if pivotBtn.Clicked() {
+												a.pivotToCandidate(clusterItem.Canonical.Path)
+											}
 											if ui.Button(c, "⛶").Tooltip("Full View").Clicked() {
 												a.openFullView(clusterItem.Canonical.Path)
 											}
@@ -1240,6 +1280,12 @@ func (a *DesktopApp) viewClustersTab(c *ui.Context) {
 												ui.Text(c, "DUPLICATE").Bold().FontSize(10).TextColor(ui.Hex("#991b1b"))
 											})
 											ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+												pivotBtn := ui.Button(c, "🔍").Tooltip("Search Similar (Use as Query Image)")
+												if a.searchRunning {
+													pivotBtn.Disabled(true)
+												} else if pivotBtn.Clicked() {
+													a.pivotToCandidate(dupItem.Path)
+												}
 												if ui.Button(c, "⛶").Tooltip("Full View").Clicked() {
 													a.openFullView(dupItem.Path)
 												}
@@ -1405,6 +1451,85 @@ func (a *DesktopApp) setQueryImage(p string) {
 			a.sampledIndex = found
 		}
 	}
+	if a.win != nil {
+		a.win.Update(updateFn)
+	} else {
+		updateFn()
+	}
+}
+
+// pivotToCandidate implements Query Image Pivoting: sets the selected candidate image
+// as the active query image and triggers a new visual similarity search.
+func (a *DesktopApp) pivotToCandidate(p string) {
+	if a.searchRunning {
+		return
+	}
+	resolved := expandPath(strings.TrimSpace(p))
+	if resolved == "" {
+		return
+	}
+	st, err := os.Stat(resolved)
+	if err != nil || st.IsDir() {
+		msg := fmt.Sprintf("Could not pivot: image file no longer accessible at %s", resolved)
+		failFn := func() {
+			a.searchStatus = msg
+			a.activeTab = 0
+		}
+		if a.win != nil {
+			a.win.Update(failFn)
+		} else {
+			failFn()
+		}
+		return
+	}
+
+	img, meta, err := search.OpenImage(resolved)
+	if err != nil {
+		msg := fmt.Sprintf("Could not pivot: failed to decode image at %s: %v", resolved, err)
+		failFn := func() {
+			a.searchStatus = msg
+			a.activeTab = 0
+		}
+		if a.win != nil {
+			a.win.Update(failFn)
+		} else {
+			failFn()
+		}
+		return
+	}
+
+	thumbImg := search.CreateThumbnail(img, 240)
+	thumb := ui.NewBitmap(thumbImg)
+	a.lastBrowsedDir = filepath.Dir(resolved)
+
+	updateFn := func() {
+		a.queryPath = resolved
+		a.queryDimensions = fmt.Sprintf("%d × %d", meta.Width, meta.Height)
+		a.queryFormat = meta.Format
+		a.queryFileSize = meta.FileSize
+		a.queryImgRaw = thumbImg
+		a.queryImgThumb = thumb
+
+		a.samplingMu.Lock()
+		found := -1
+		for idx, cand := range a.sampledCandidates {
+			if cand == resolved {
+				found = idx
+				break
+			}
+		}
+		a.sampledIndex = found
+		a.samplingMu.Unlock()
+
+		a.compareMatchPath = ""
+		a.compareMatchThumb = nil
+		a.compareScore = ""
+		a.compareScoreVal = 0
+		a.activeTab = 0
+
+		go a.executeSearch()
+	}
+
 	if a.win != nil {
 		a.win.Update(updateFn)
 	} else {

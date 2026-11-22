@@ -862,3 +862,213 @@ func TestAppIconEmbeddingAndScaling(t *testing.T) {
 		}
 	}
 }
+
+func TestPivotToCandidateSuccess(t *testing.T) {
+	tmpDir := t.TempDir()
+	pQuery := createTestPNG(t, tmpDir, "orig_query.png", 255, 0, 0)
+	pCandidate := createTestPNG(t, tmpDir, "candidate_match.png", 200, 10, 10)
+
+	app := NewDesktopApp()
+	app.searchDir = tmpDir
+	app.setQueryImage(pQuery)
+	app.activeTab = 1
+	app.compareMatchPath = pCandidate
+	app.compareScore = "95.0%"
+	app.compareScoreVal = 95.0
+
+	app.pivotToCandidate(pCandidate)
+
+	if app.queryPath != pCandidate {
+		t.Errorf("Expected queryPath to be %s, got %s", pCandidate, app.queryPath)
+	}
+	if app.activeTab != 0 {
+		t.Errorf("Expected activeTab to be 0 (Visual Search), got %d", app.activeTab)
+	}
+	if app.compareMatchPath != "" {
+		t.Errorf("Expected compareMatchPath to be cleared, got %s", app.compareMatchPath)
+	}
+}
+
+func TestPivotToCandidateWhenSearchRunning(t *testing.T) {
+	tmpDir := t.TempDir()
+	pQuery := createTestPNG(t, tmpDir, "query.png", 100, 100, 100)
+	pCand := createTestPNG(t, tmpDir, "cand.png", 150, 150, 150)
+
+	app := NewDesktopApp()
+	app.setQueryImage(pQuery)
+	app.searchRunning = true
+
+	app.pivotToCandidate(pCand)
+
+	if app.queryPath != pQuery {
+		t.Errorf("Expected queryPath to remain %s while search running, got %s", pQuery, app.queryPath)
+	}
+}
+
+func TestPivotToCandidateMissingFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	pQuery := createTestPNG(t, tmpDir, "query.png", 100, 100, 100)
+
+	app := NewDesktopApp()
+	app.setQueryImage(pQuery)
+	app.activeTab = 1
+	missingPath := filepath.Join(tmpDir, "missing.png")
+
+	app.pivotToCandidate(missingPath)
+
+	if app.queryPath != pQuery {
+		t.Errorf("Expected queryPath to remain %s on missing file, got %s", pQuery, app.queryPath)
+	}
+	if app.activeTab != 0 {
+		t.Errorf("Expected activeTab to switch to 0 for error visibility, got %d", app.activeTab)
+	}
+	if !strings.Contains(app.searchStatus, "Could not pivot") {
+		t.Errorf("Expected searchStatus to report missing file, got %q", app.searchStatus)
+	}
+}
+
+func TestPivotToCandidateCorruptFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	pQuery := createTestPNG(t, tmpDir, "query.png", 100, 100, 100)
+	corruptPath := filepath.Join(tmpDir, "corrupt.png")
+	if err := os.WriteFile(corruptPath, []byte("not a real image"), 0644); err != nil {
+		t.Fatalf("Failed to write corrupt file: %v", err)
+	}
+
+	app := NewDesktopApp()
+	app.setQueryImage(pQuery)
+	app.activeTab = 2
+
+	app.pivotToCandidate(corruptPath)
+
+	if app.queryPath != pQuery {
+		t.Errorf("Expected queryPath to remain %s on corrupt file, got %s", pQuery, app.queryPath)
+	}
+	if app.activeTab != 0 {
+		t.Errorf("Expected activeTab to switch to 0 for error visibility, got %d", app.activeTab)
+	}
+	if !strings.Contains(app.searchStatus, "Could not pivot") {
+		t.Errorf("Expected searchStatus to report decode failure, got %q", app.searchStatus)
+	}
+}
+
+func TestPivotButtonsRenderInUI(t *testing.T) {
+	tmpDir := t.TempDir()
+	pQ := createTestPNG(t, tmpDir, "q.png", 10, 20, 30)
+	pM := createTestPNG(t, tmpDir, "m.png", 15, 25, 35)
+
+	app := NewDesktopApp()
+	app.searchDir = tmpDir
+	app.setQueryImage(pQ)
+	app.searchReport = &search.SearchReport{
+		QueryPath:    pQ,
+		Metric:       string(engine.MetricPHash),
+		TotalScanned: 2,
+		Matches: []search.MatchResult{
+			{
+				Path:            pM,
+				SimilarityScore: engine.NewSimilarityScore(95.0),
+				Width:           64,
+				Height:          64,
+				FileSize:        256,
+			},
+		},
+		DurationMs: 5,
+	}
+
+	// 1. Search Grid View
+	app.activeTab = 0
+	app.searchViewMode = "grid"
+	testerGrid := ui.NewTester(app.view, 1000, 750)
+	if testerGrid.Image().Bounds().Dx() != 1000 {
+		t.Errorf("Grid view render failed")
+	}
+
+	// 2. Search List View
+	app.searchViewMode = "list"
+	testerList := ui.NewTester(app.view, 1000, 750)
+	if testerList.Image().Bounds().Dx() != 1000 {
+		t.Errorf("List view render failed")
+	}
+
+	// 3. Comparison View
+	app.activeTab = 1
+	app.compareMatchPath = pM
+	app.compareScore = "95.0%"
+	app.compareScoreVal = 95.0
+	testerComp := ui.NewTester(app.view, 1000, 750)
+	if testerComp.Image().Bounds().Dx() != 1000 {
+		t.Errorf("Comparison view render failed")
+	}
+
+	// 4. Full View
+	app.activeTab = 4
+	app.fullViewPath = pM
+	app.fullViewContext = "results"
+	testerFull := ui.NewTester(app.view, 1000, 750)
+	if testerFull.Image().Bounds().Dx() != 1000 {
+		t.Errorf("Full view render failed")
+	}
+
+	// 5. Duplicate Clusters View
+	app.activeTab = 2
+	app.clusterReport = &cluster.ClusterReport{
+		Metric:       string(engine.MetricPHash),
+		TotalScanned: 2,
+		Clusters: []cluster.Cluster{
+			{
+				ID: 1,
+				Canonical: cluster.Candidate{
+					Path:     pQ,
+					Width:    64,
+					Height:   64,
+					FileSize: 256,
+				},
+				Duplicates: []cluster.Candidate{
+					{
+						Path:     pQ,
+						Width:    64,
+						Height:   64,
+						FileSize: 256,
+					},
+					{
+						Path:     pM,
+						Width:    64,
+						Height:   64,
+						FileSize: 256,
+					},
+				},
+			},
+		},
+	}
+	testerCluster := ui.NewTester(app.view, 1000, 750)
+	if testerCluster.Image().Bounds().Dx() != 1000 {
+		t.Errorf("Cluster view render failed")
+	}
+}
+
+func TestPivotKeyShortcutSInFullView(t *testing.T) {
+	tmpDir := t.TempDir()
+	pQuery := createTestPNG(t, tmpDir, "query.png", 100, 100, 100)
+	pCandidate := createTestPNG(t, tmpDir, "match.png", 200, 200, 200)
+
+	app := NewDesktopApp()
+	app.searchDir = tmpDir
+	app.setQueryImage(pQuery)
+	app.openFullView(pCandidate)
+
+	if app.activeTab != 4 {
+		t.Fatalf("Expected activeTab to be 4 (Full View), got %d", app.activeTab)
+	}
+
+	tester := ui.NewTester(app.view, 1000, 750)
+	tester.Key(0, ui.KeyS)
+
+	if app.queryPath != pCandidate {
+		t.Errorf("Expected queryPath to pivot to %s on KeyS, got %s", pCandidate, app.queryPath)
+	}
+	if app.activeTab != 0 {
+		t.Errorf("Expected activeTab to switch to 0 (Visual Search) on pivot, got %d", app.activeTab)
+	}
+}
+

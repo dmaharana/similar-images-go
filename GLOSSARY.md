@@ -16,6 +16,10 @@ _Avoid_: Target image, library image, gallery image
 The interactive or automated selection of a candidate image discovered within the search target directory to serve as the active query image.
 _Avoid_: Random picking, image cycling, sample query
 
+**Query Image Pivoting**:
+The interactive selection of a candidate image from search results or candidate inspection views to serve as the new active query image and initiate a similarity search.
+_Avoid_: Re-querying, chaining, branching, promoting
+
 **Fingerprint**:
 A compact numerical representation extracted from an image used for rapid similarity comparison.
 _Avoid_: Hash (when referring generally to fingerprints), signature, vector
