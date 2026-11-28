@@ -420,8 +420,8 @@ func TestOpenFullViewFromQueryImage(t *testing.T) {
 	// Open query image in Full View
 	app.openFullView(pA)
 
-	if app.activeTab != 4 {
-		t.Errorf("Expected activeTab == 4 (Full View), got %d", app.activeTab)
+	if app.activeTab != 5 {
+		t.Errorf("Expected activeTab == 5 (Full View), got %d", app.activeTab)
 	}
 	if app.fullViewPath != pA {
 		t.Errorf("Expected fullViewPath == %s, got %s", pA, app.fullViewPath)
@@ -475,8 +475,8 @@ func TestOpenFullViewFromResultMatch(t *testing.T) {
 
 	// Open first match
 	app.openFullView(pM1)
-	if app.activeTab != 4 {
-		t.Errorf("Expected activeTab == 4, got %d", app.activeTab)
+	if app.activeTab != 5 {
+		t.Errorf("Expected activeTab == 5, got %d", app.activeTab)
 	}
 	if app.fullViewPath != pM1 {
 		t.Errorf("Expected fullViewPath == %s, got %s", pM1, app.fullViewPath)
@@ -640,8 +640,8 @@ func TestDuplicateClustersFullViewButtonAndNavigation(t *testing.T) {
 
 	// Open Full View from Duplicate Clusters
 	app.openFullView(pDup)
-	if app.activeTab != 4 {
-		t.Fatalf("Expected activeTab == 4 (Full View), got %d", app.activeTab)
+	if app.activeTab != 5 {
+		t.Fatalf("Expected activeTab == 5 (Full View), got %d", app.activeTab)
 	}
 	if app.fullViewContext != "cluster" {
 		t.Errorf("Expected fullViewContext == 'cluster', got %s", app.fullViewContext)
@@ -1002,7 +1002,7 @@ func TestPivotButtonsRenderInUI(t *testing.T) {
 	}
 
 	// 4. Full View
-	app.activeTab = 4
+	app.activeTab = 5
 	app.fullViewPath = pM
 	app.fullViewContext = "results"
 	testerFull := ui.NewTester(app.view, 1000, 750)
@@ -1045,6 +1045,29 @@ func TestPivotButtonsRenderInUI(t *testing.T) {
 	if testerCluster.Image().Bounds().Dx() != 1000 {
 		t.Errorf("Cluster view render failed")
 	}
+
+	// 6. Timeline View
+	app.activeTab = 3
+	app.timelineDir = tmpDir
+	app.timelineGroups = []search.TimelineGroup{
+		{
+			Key:   "2024-11",
+			Title: "November 2024",
+			Year:  2024,
+			Month: 11,
+			Items: []search.TimelineItem{
+				{
+					Path:     pQ,
+					Date:     time.Now(),
+					FileSize: 256,
+				},
+			},
+		},
+	}
+	testerTimeline := ui.NewTester(app.view, 1000, 750)
+	if testerTimeline.Image().Bounds().Dx() != 1000 {
+		t.Errorf("Timeline view render failed")
+	}
 }
 
 func TestPivotKeyShortcutSInFullView(t *testing.T) {
@@ -1057,8 +1080,8 @@ func TestPivotKeyShortcutSInFullView(t *testing.T) {
 	app.setQueryImage(pQuery)
 	app.openFullView(pCandidate)
 
-	if app.activeTab != 4 {
-		t.Fatalf("Expected activeTab to be 4 (Full View), got %d", app.activeTab)
+	if app.activeTab != 5 {
+		t.Fatalf("Expected activeTab to be 5 (Full View), got %d", app.activeTab)
 	}
 
 	tester := ui.NewTester(app.view, 1000, 750)
@@ -1071,4 +1094,145 @@ func TestPivotKeyShortcutSInFullView(t *testing.T) {
 		t.Errorf("Expected activeTab to switch to 0 (Visual Search) on pivot, got %d", app.activeTab)
 	}
 }
+
+func TestTimelineScreenAndNavigation(t *testing.T) {
+	tmpDir := t.TempDir()
+	p1 := createTestPNG(t, tmpDir, "photo1.png", 10, 20, 30)
+	p2 := createTestPNG(t, tmpDir, "photo2.png", 40, 50, 60)
+	_ = p2
+
+	app := NewDesktopApp()
+	app.setTimelineDir(tmpDir)
+
+	if app.timelineDir != tmpDir {
+		t.Errorf("Expected timelineDir == %s, got %s", tmpDir, app.timelineDir)
+	}
+
+	// Trigger executeTimeline synchronously for testing
+	app.executeTimeline()
+
+	if len(app.timelineGroups) == 0 {
+		t.Fatalf("Expected timeline groups to be populated")
+	}
+	if app.timelineTotalItems != 2 {
+		t.Errorf("Expected timelineTotalItems == 2, got %d", app.timelineTotalItems)
+	}
+
+	// Test rendering Timeline tab (tab 3)
+	app.activeTab = 3
+	tester := ui.NewTester(app.view, 1000, 750)
+	if tester.Image().Bounds().Dx() != 1000 {
+		t.Errorf("Expected rendered image width 1000")
+	}
+
+	// Open Full View from Timeline
+	app.openFullView(p1)
+	if app.activeTab != 5 {
+		t.Fatalf("Expected activeTab == 5 (Full View), got %d", app.activeTab)
+	}
+	if app.fullViewContext != "timeline" {
+		t.Errorf("Expected fullViewContext == 'timeline', got %s", app.fullViewContext)
+	}
+	if app.fullViewPrevTab != 3 {
+		t.Errorf("Expected fullViewPrevTab == 3 (Timeline), got %d", app.fullViewPrevTab)
+	}
+
+	// Simulate having an active searchReport to verify Next/Prev stays within Timeline
+	app.searchReport = &search.SearchReport{
+		Matches: []search.MatchResult{
+			{Path: "/unrelated/search/match.png"},
+		},
+	}
+
+	// Next should advance to p2 from Timeline, not searchReport
+	app.fullViewPickNext()
+	if app.fullViewPath != p2 {
+		t.Errorf("Expected fullViewPickNext to advance to timeline photo p2 (%s), got %s", p2, app.fullViewPath)
+	}
+	if app.fullViewContext != "timeline" {
+		t.Errorf("Expected fullViewContext to remain 'timeline', got %s", app.fullViewContext)
+	}
+
+	// Prev should return to p1 from Timeline
+	app.fullViewPickPrev()
+	if app.fullViewPath != p1 {
+		t.Errorf("Expected fullViewPickPrev to return to timeline photo p1 (%s), got %s", p1, app.fullViewPath)
+	}
+
+	// Press Escape to return to Timeline tab
+	testerFull := ui.NewTester(app.view, 1000, 750)
+	testerFull.Key(0, ui.KeyEscape)
+
+	if app.activeTab != 3 {
+		t.Errorf("Expected activeTab to return to 3 (Timeline), got %d", app.activeTab)
+	}
+}
+
+func TestTimelineCollapsibleAndPagination(t *testing.T) {
+	app := NewDesktopApp()
+	grp := search.TimelineGroup{
+		Key:   "2024-11",
+		Title: "November 2024",
+		Year:  2024,
+		Month: 11,
+	}
+	for i := 0; i < 60; i++ {
+		grp.Items = append(grp.Items, search.TimelineItem{
+			Path:     fmt.Sprintf("/fake/photo_%d.jpg", i),
+			Date:     time.Now(),
+			FileSize: 1024,
+		})
+	}
+	app.timelineGroups = []search.TimelineGroup{grp}
+	app.timelineTotalItems = 60
+	app.activeTab = 3
+
+	// By default not expanded until initialized or toggled
+	if app.isGroupExpanded("2024-11") {
+		t.Errorf("Expected group to be collapsed initially")
+	}
+
+	// Toggle expand
+	app.toggleGroupExpanded(grp)
+	if !app.isGroupExpanded("2024-11") {
+		t.Errorf("Expected group to be expanded after toggle")
+	}
+
+	// Pagination limit starts at default (24)
+	if lim := app.getGroupLimit("2024-11"); lim != timelineDefaultPageSize {
+		t.Errorf("Expected default limit %d, got %d", timelineDefaultPageSize, lim)
+	}
+
+	// Show more (+24)
+	app.showMoreGroupItems(grp)
+	if lim := app.getGroupLimit("2024-11"); lim != 48 {
+		t.Errorf("Expected limit 48 after showMore, got %d", lim)
+	}
+
+	// Show all
+	app.showAllGroupItems(grp)
+	if lim := app.getGroupLimit("2024-11"); lim != 60 {
+		t.Errorf("Expected limit 60 after showAll, got %d", lim)
+	}
+
+	// Collapse all
+	app.collapseAllGroups()
+	if app.isGroupExpanded("2024-11") {
+		t.Errorf("Expected group to be collapsed after collapseAllGroups")
+	}
+
+	// Expand all
+	app.expandAllGroups()
+	if !app.isGroupExpanded("2024-11") {
+		t.Errorf("Expected group to be expanded after expandAllGroups")
+	}
+
+	// Render UI with pagination bar active
+	tester := ui.NewTester(app.view, 1000, 750)
+	if tester.Image().Bounds().Dx() != 1000 {
+		t.Errorf("Expected rendered image width 1000")
+	}
+}
+
+
 

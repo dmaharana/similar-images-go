@@ -11,11 +11,12 @@ Built with a unified multi-algorithm similarity suite supporting structural perc
 - **Single Embedded Binary (CLI + Desktop)**:
   - Unified executable: runs standard headless CLI commands or launches the GPU-accelerated desktop interface via `--desktop` or `similar-images desktop`.
   - Zero web runtimes or node_modules: the Desktop UI is written 100% in pure Go with [Mygo](https://mygo.egoist.dev/) (`mygo/ui`), directly rendering on the GPU (OpenGL / Metal / Direct3D).
-  - Four desktop tabs:
+  - Five desktop tabs:
     1. **1-to-N Search**: Select Query Image, scan candidate directory, inspect matches in a gallery with similarity badges.
     2. **Comparison View**: Zoomable side-by-side inspection layout displaying Query Image alongside candidate matches with score metrics.
     3. **Duplicate Clusters**: Automatically partition target directory images into clusters using Disjoint-Set union-find, with automated canonical keep rules and single-click or batch trashing.
-    4. **Cache Management**: Inspect cache entry counts, database disk size, vacuum SQLite database, or proactively pre-index directories.
+    4. **Timeline**: Chronological Year & Month photo timeline grouping with EXIF capture timestamp extraction, thumbnail cards, and full-resolution inspection.
+    5. **Cache Management**: Inspect cache entry counts, database disk size, vacuum SQLite database, or proactively pre-index directories.
 - **5 Similarity Engines**:
   - **`phash` (pHash-DCT, default)**: 64-bit 2D Discrete Cosine Transform on low-frequency luminance components. Highly robust against compression artifacts, scaling, and contrast shifts.
   - **`pdq` (PDQ Hash)**: 256-bit perceptual hash (Meta / ThreatExchange standard) optimized for high accuracy near-duplicate tracking across complex transforms.

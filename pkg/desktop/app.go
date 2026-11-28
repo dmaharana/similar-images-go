@@ -109,6 +109,19 @@ type DesktopApp struct {
 	clusterPage      int
 	clusterPageSize  int
 
+	// Timeline tab state
+	timelineDir         string
+	timelineRecursive   bool
+	timelineSortDesc    bool
+	timelineRunning     bool
+	timelineStatus      string
+	timelineGroups      []search.TimelineGroup
+	timelineTotalItems  int
+	timelineThumbs      map[string]ui.ImageSource
+	timelineThumbCancel context.CancelFunc
+	timelineExpanded    map[string]bool
+	timelinePageLimit   map[string]int
+
 	// Cache tab state
 	cacheStatsText string
 	cacheDirInput  string
@@ -146,6 +159,11 @@ func NewDesktopApp() *DesktopApp {
 		clusterRecursive: true,
 		clusterPage:      0,
 		clusterPageSize:  10,
+		timelineRecursive: true,
+		timelineSortDesc:  true,
+		timelineThumbs:    make(map[string]ui.ImageSource),
+		timelineExpanded:  make(map[string]bool),
+		timelinePageLimit: make(map[string]int),
 		sampledIndex:     -1,
 	}
 }
@@ -353,12 +371,12 @@ func (a *DesktopApp) handleKeyShortcuts(c *ui.Context) {
 	keyEsc := c.Shortcut(0, ui.KeyEscape)
 	keyS := c.Shortcut(0, ui.KeyS) || c.Shortcut(ui.Shift, ui.KeyS)
 
-	if keyEsc && a.activeTab == 4 {
+	if keyEsc && a.activeTab == 5 {
 		a.activeTab = a.fullViewPrevTab
 		return
 	}
 
-	if keyS && a.activeTab == 4 {
+	if keyS && a.activeTab == 5 {
 		if a.fullViewPath != "" {
 			a.pivotToCandidate(a.fullViewPath)
 		}
@@ -366,19 +384,19 @@ func (a *DesktopApp) handleKeyShortcuts(c *ui.Context) {
 	}
 
 	if keyR {
-		if a.activeTab == 4 {
+		if a.activeTab == 5 {
 			a.fullViewPickRandom()
 		} else if a.activeTab == 0 {
 			a.pickRandomCandidate()
 		}
 	} else if keyN {
-		if a.activeTab == 4 {
+		if a.activeTab == 5 {
 			a.fullViewPickNext()
 		} else if a.activeTab == 0 {
 			a.pickNextCandidate()
 		}
 	} else if keyP {
-		if a.activeTab == 4 {
+		if a.activeTab == 5 {
 			a.fullViewPickPrev()
 		} else if a.activeTab == 0 {
 			a.pickPrevCandidate()
@@ -415,7 +433,7 @@ func (a *DesktopApp) view(c *ui.Context) {
 				ui.Row(c).Grow(1) // Spacer
 
 				// Navigation Tabs
-				ui.Tabs(c, &a.activeTab, "Visual Search", "Comparison View", "Duplicate Clusters", "Fingerprint Cache", "Full View")
+				ui.Tabs(c, &a.activeTab, "Visual Search", "Comparison View", "Duplicate Clusters", "Timeline", "Fingerprint Cache", "Full View")
 
 				// Theme Switcher Button
 				themeBtnLabel := "☀️ Light"
@@ -439,7 +457,7 @@ func (a *DesktopApp) view(c *ui.Context) {
 			})
 
 			// Active Tab Content
-			if a.activeTab == 4 {
+			if a.activeTab == 5 {
 				a.viewFullViewTab(c)
 			} else {
 				ui.Scroll(c).Grow(1).Padding(2).Children(func() {
@@ -451,6 +469,8 @@ func (a *DesktopApp) view(c *ui.Context) {
 					case 2:
 						a.viewClustersTab(c)
 					case 3:
+						a.viewTimelineTab(c)
+					case 4:
 						a.viewCacheTab(c)
 					}
 				})
@@ -961,6 +981,8 @@ func (a *DesktopApp) viewFullViewTab(c *ui.Context) {
 					})
 				} else if a.fullViewContext == "cluster" {
 					headerTitle = "Duplicate Cluster Image"
+				} else if a.fullViewContext == "timeline" {
+					headerTitle = "Timeline Photo"
 				} else if a.fullViewPath == a.queryPath {
 					headerTitle = "Reference Query Image"
 				}
@@ -977,6 +999,8 @@ func (a *DesktopApp) viewFullViewTab(c *ui.Context) {
 			backBtnText := "← Back to Visual Search"
 			if a.fullViewPrevTab == 2 {
 				backBtnText = "← Back to Duplicate Clusters"
+			} else if a.fullViewPrevTab == 3 {
+				backBtnText = "← Back to Timeline"
 			}
 			if ui.Button(c, backBtnText).Clicked() {
 				a.activeTab = a.fullViewPrevTab
@@ -1776,6 +1800,8 @@ func (a *DesktopApp) handleFileDrop(p string) {
 	if st.IsDir() {
 		if a.activeTab == 2 {
 			a.setClusterDir(p)
+		} else if a.activeTab == 3 {
+			a.setTimelineDir(p)
 		} else {
 			a.setSearchDir(p)
 		}
@@ -2272,9 +2298,19 @@ func (a *DesktopApp) openComparison(matchPath, score string, scoreVal float32, w
 }
 
 func (a *DesktopApp) openFullView(path string) {
+	prevTab := a.activeTab
+	if a.activeTab == 5 {
+		prevTab = a.fullViewPrevTab
+	}
+
 	contextType := "query"
 	matchIdx := -1
-	if a.searchReport != nil {
+
+	if a.activeTab == 2 || (a.activeTab == 5 && a.fullViewPrevTab == 2) {
+		contextType = "cluster"
+	} else if a.activeTab == 3 || (a.activeTab == 5 && a.fullViewPrevTab == 3) {
+		contextType = "timeline"
+	} else if a.searchReport != nil {
 		for i, m := range a.searchReport.Matches {
 			if m.Path == path {
 				contextType = "results"
@@ -2282,14 +2318,6 @@ func (a *DesktopApp) openFullView(path string) {
 				break
 			}
 		}
-	}
-	if a.activeTab == 2 {
-		contextType = "cluster"
-	}
-
-	prevTab := a.activeTab
-	if a.activeTab == 4 {
-		prevTab = a.fullViewPrevTab
 	}
 
 	if a.win == nil {
@@ -2303,7 +2331,7 @@ func (a *DesktopApp) openFullView(path string) {
 		a.fullViewContext = contextType
 		a.fullViewMatchIdx = matchIdx
 		a.fullViewPrevTab = prevTab
-		a.activeTab = 4
+		a.activeTab = 5
 		return
 	}
 
@@ -2314,7 +2342,7 @@ func (a *DesktopApp) openFullView(path string) {
 		a.fullViewContext = contextType
 		a.fullViewMatchIdx = matchIdx
 		a.fullViewPrevTab = prevTab
-		a.activeTab = 4
+		a.activeTab = 5
 	})
 
 	go func() {
@@ -2345,8 +2373,44 @@ func (a *DesktopApp) clusterCandidates() []string {
 	return paths
 }
 
+func (a *DesktopApp) timelineCandidates() []string {
+	var paths []string
+	for _, grp := range a.timelineGroups {
+		for _, itm := range grp.Items {
+			paths = append(paths, itm.Path)
+		}
+	}
+	return paths
+}
+
 func (a *DesktopApp) fullViewPickRandom() {
-	if a.fullViewContext == "cluster" {
+	if a.fullViewContext == "timeline" || a.fullViewPrevTab == 3 {
+		candidates := a.timelineCandidates()
+		if len(candidates) > 1 {
+			var newIdx int
+			curIdx := -1
+			for i, p := range candidates {
+				if p == a.fullViewPath {
+					curIdx = i
+					break
+				}
+			}
+			if curIdx >= 0 {
+				offset := rand.IntN(len(candidates) - 1)
+				if offset >= curIdx {
+					newIdx = offset + 1
+				} else {
+					newIdx = offset
+				}
+			} else {
+				newIdx = rand.IntN(len(candidates))
+			}
+			a.openFullView(candidates[newIdx])
+			return
+		}
+	}
+
+	if a.fullViewContext == "cluster" || a.fullViewPrevTab == 2 {
 		candidates := a.clusterCandidates()
 		if len(candidates) > 1 {
 			var newIdx int
@@ -2396,7 +2460,23 @@ func (a *DesktopApp) fullViewPickRandom() {
 }
 
 func (a *DesktopApp) fullViewPickNext() {
-	if a.fullViewContext == "cluster" {
+	if a.fullViewContext == "timeline" || a.fullViewPrevTab == 3 {
+		candidates := a.timelineCandidates()
+		if len(candidates) > 0 {
+			curIdx := -1
+			for i, p := range candidates {
+				if p == a.fullViewPath {
+					curIdx = i
+					break
+				}
+			}
+			nextIdx := (curIdx + 1) % len(candidates)
+			a.openFullView(candidates[nextIdx])
+			return
+		}
+	}
+
+	if a.fullViewContext == "cluster" || a.fullViewPrevTab == 2 {
 		candidates := a.clusterCandidates()
 		if len(candidates) > 0 {
 			curIdx := -1
@@ -2429,7 +2509,23 @@ func (a *DesktopApp) fullViewPickNext() {
 }
 
 func (a *DesktopApp) fullViewPickPrev() {
-	if a.fullViewContext == "cluster" {
+	if a.fullViewContext == "timeline" || a.fullViewPrevTab == 3 {
+		candidates := a.timelineCandidates()
+		if len(candidates) > 0 {
+			curIdx := 0
+			for i, p := range candidates {
+				if p == a.fullViewPath {
+					curIdx = i
+					break
+				}
+			}
+			prevIdx := (curIdx - 1 + len(candidates)) % len(candidates)
+			a.openFullView(candidates[prevIdx])
+			return
+		}
+	}
+
+	if a.fullViewContext == "cluster" || a.fullViewPrevTab == 2 {
 		candidates := a.clusterCandidates()
 		if len(candidates) > 0 {
 			curIdx := 0
