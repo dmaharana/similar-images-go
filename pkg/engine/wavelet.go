@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"image"
 	"math/bits"
 )
@@ -94,14 +93,4 @@ func (e *WaveletEngine) Similarity(f1, f2 Fingerprint) SimilarityScore {
 	dist := bits.OnesCount64(w1.Hash ^ w2.Hash)
 	score := (1.0 - (float32(dist) / 64.0)) * 100.0
 	return NewSimilarityScore(score)
-}
-
-func (e *WaveletEngine) FormatDistance(f1, f2 Fingerprint) string {
-	w1, ok1 := f1.(WaveletFingerprint)
-	w2, ok2 := f2.(WaveletFingerprint)
-	if !ok1 || !ok2 {
-		return "N/A"
-	}
-	dist := bits.OnesCount64(w1.Hash ^ w2.Hash)
-	return fmt.Sprintf("%d/64 bits", dist)
 }

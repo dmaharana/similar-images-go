@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"similar-images/pkg/cache"
@@ -70,9 +71,9 @@ func TestSearchDirectory(t *testing.T) {
 		Concurrency: 2,
 	}
 
-	var progressCalls int
+	var progressCalls atomic.Int64
 	report, err := SearchDirectory(context.Background(), queryImg, queryPath, opts, inMemCache, func(scanned, total int) {
-		progressCalls++
+		progressCalls.Add(1)
 	})
 	if err != nil {
 		t.Fatalf("SearchDirectory failed: %v", err)

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"similar-images/pkg/cache"
@@ -16,7 +17,7 @@ import (
 	"similar-images/pkg/search"
 )
 
-const Version = "0.2.0"
+const Version = search.AppVersion
 
 // Run executes the CLI application with the given arguments.
 func Run(args []string, stdout, stderr io.Writer, launchDesktopFn func() error) error {
@@ -187,11 +188,16 @@ func runSearch(args []string, stdout, stderr io.Writer) error {
 		Concurrency: concurrency,
 	}
 
-	var lastPrintedTime time.Time
+	var (
+		progressMu      sync.Mutex
+		lastPrintedTime time.Time
+	)
 	progressFn := func(scanned, total int) {
-		if jsonOutput {
+		if jsonOutput || total <= 0 {
 			return
 		}
+		progressMu.Lock()
+		defer progressMu.Unlock()
 		if time.Since(lastPrintedTime) > 100*time.Millisecond || scanned == total {
 			lastPrintedTime = time.Now()
 			percent := float64(scanned) / float64(total) * 100.0
@@ -218,7 +224,7 @@ func runSearch(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "\n=== Visual Similarity Search Report ===\n")
 	fmt.Fprintf(stdout, "Query Image : %s\n", queryPath)
 	fmt.Fprintf(stdout, "Dimensions  : %dx%d (%s, %s)\n",
-		queryMeta.Width, queryMeta.Height, queryMeta.Format, formatBytes(queryMeta.FileSize))
+		queryMeta.Width, queryMeta.Height, queryMeta.Format, search.FormatBytes(queryMeta.FileSize))
 	fmt.Fprintf(stdout, "Target Dir  : %s\n", searchDir)
 	fmt.Fprintf(stdout, "Metric      : %s\n", report.Metric)
 	fmt.Fprintf(stdout, "Threshold   : %.1f%%\n", report.Threshold)
@@ -238,7 +244,7 @@ func runSearch(args []string, stdout, stderr io.Writer) error {
 			i+1,
 			match.SimilarityScore.String(),
 			dimStr,
-			formatBytes(match.FileSize),
+			search.FormatBytes(match.FileSize),
 			match.Path,
 		)
 	}
@@ -268,7 +274,7 @@ func runCluster(args []string, stdout, stderr io.Writer) error {
 	fs.Float64Var(&threshold, "t", 80.0, "Shorthand for --threshold")
 	fs.StringVar(&heuristicStr, "heuristic", "resolution", "Canonical keep rule: resolution, size, oldest, newest")
 	fs.BoolVar(&trashDuplicates, "trash-duplicates", false, "Move duplicates to OS recycle bin / trash")
-	fs.BoolVar(&dryRun, "dry-run", true, "Dry run without moving files (default: true)")
+	fs.BoolVar(&dryRun, "dry-run", false, "Simulate duplicate trash operations without modifying files")
 	fs.BoolVar(&noRecursive, "no-recursive", false, "Disable recursive directory traversal")
 	fs.BoolVar(&noCache, "no-cache", false, "Bypass SQLite cache")
 	fs.StringVar(&cacheFile, "cache-file", "", "Custom SQLite cache database path")
@@ -306,10 +312,13 @@ func runCluster(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
+	var progressMu sync.Mutex
 	progressFn := func(scanned, total int, phase string) {
-		if jsonOutput {
+		if jsonOutput || total <= 0 {
 			return
 		}
+		progressMu.Lock()
+		defer progressMu.Unlock()
 		percent := float64(scanned) / float64(total) * 100.0
 		fmt.Fprintf(stderr, "\r%s: [%-30s] %d/%d (%.1f%%)",
 			strings.Title(phase), progressBar(percent, 30), scanned, total, percent)
@@ -333,7 +342,8 @@ func runCluster(args []string, stdout, stderr io.Writer) error {
 	}
 
 	// Handle trash actions if requested
-	if trashDuplicates {
+	doTrash := trashDuplicates && !dryRun
+	if doTrash {
 		for _, cl := range report.Clusters {
 			for _, dup := range cl.Duplicates {
 				if err := cluster.MoveToTrash(dup.Path, c); err != nil {
@@ -366,19 +376,19 @@ func runCluster(args []string, stdout, stderr io.Writer) error {
 	for _, cl := range report.Clusters {
 		fmt.Fprintf(stdout, "Cluster #%d (%d images):\n", cl.ID, len(cl.AllCandidates))
 		fmt.Fprintf(stdout, "  [KEEP]   %s (%dx%d, %s)\n",
-			cl.Canonical.Path, cl.Canonical.Width, cl.Canonical.Height, formatBytes(cl.Canonical.FileSize))
+			cl.Canonical.Path, cl.Canonical.Width, cl.Canonical.Height, search.FormatBytes(cl.Canonical.FileSize))
 		for _, dup := range cl.Duplicates {
 			action := "[TRASH]"
-			if trashDuplicates {
+			if doTrash {
 				action = "[TRASHED]"
 			}
 			fmt.Fprintf(stdout, "  %-8s %s (%dx%d, %s)\n",
-				action, dup.Path, dup.Width, dup.Height, formatBytes(dup.FileSize))
+				action, dup.Path, dup.Width, dup.Height, search.FormatBytes(dup.FileSize))
 		}
 		fmt.Fprintln(stdout)
 	}
 
-	if !trashDuplicates && report.DuplicateCount > 0 {
+	if !doTrash && report.DuplicateCount > 0 {
 		fmt.Fprintln(stdout, "Dry-run mode: no files were modified. Re-run with --trash-duplicates to move duplicates to trash.")
 	}
 
@@ -408,7 +418,7 @@ func runCache(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "=== Fingerprint Cache Statistics ===\n")
 		fmt.Fprintf(stdout, "Database Path : %s\n", stats.DBPath)
 		fmt.Fprintf(stdout, "Total Entries : %d\n", stats.TotalEntries)
-		fmt.Fprintf(stdout, "Disk Size     : %s\n", formatBytes(stats.DBSizeBytes))
+		fmt.Fprintf(stdout, "Disk Size     : %s\n", search.FormatBytes(stats.DBSizeBytes))
 		return nil
 
 	case "vacuum":
@@ -471,19 +481,6 @@ func progressBar(percent float64, width int) string {
 		filled = 0
 	}
 	return strings.Repeat("=", filled) + strings.Repeat("-", width-filled)
-}
-
-func formatBytes(bytes int64) string {
-	const unit = 1024
-	if bytes < unit {
-		return fmt.Sprintf("%d B", bytes)
-	}
-	div, exp := int64(unit), 0
-	for n := bytes / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
 func formatDuration(ms int64) string {

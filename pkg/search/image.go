@@ -16,6 +16,23 @@ import (
 	"similar-images/pkg/engine"
 )
 
+// AppVersion is the shared application version.
+const AppVersion = "0.2.0"
+
+// FormatBytes formats a byte count as a human-readable string.
+func FormatBytes(bytes int64) string {
+	const unit = 1024
+	if bytes < unit {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	div, exp := int64(unit), 0
+	for n := bytes / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
+}
+
 // ImageMetadata captures file metadata and decoded dimensions.
 type ImageMetadata struct {
 	CanonicalPath string

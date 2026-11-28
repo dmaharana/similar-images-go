@@ -50,7 +50,6 @@ type DesktopApp struct {
 	queryDimensions string
 	queryFormat     string
 	queryFileSize   int64
-	queryImgRaw     image.Image
 	queryImgThumb   ui.ImageSource
 	lastBrowsedDir  string
 
@@ -74,11 +73,12 @@ type DesktopApp struct {
 	searchViewMode string
 
 	// Cached result thumbnails (path -> ui.ImageSource)
-	resultThumbs  map[string]ui.ImageSource
-	clusterThumbs map[string]ui.ImageSource
-	thumbMu       sync.RWMutex
-	loadingThumbs map[string]bool
-	loadingMu     sync.Mutex
+	resultThumbs      map[string]ui.ImageSource
+	clusterThumbs     map[string]ui.ImageSource
+	thumbMu           sync.RWMutex
+	loadingThumbs     map[string]bool
+	loadingMu         sync.Mutex
+	searchThumbCancel context.CancelFunc
 
 	// Comparison tab state
 	compareQueryThumb ui.ImageSource
@@ -406,7 +406,7 @@ func (a *DesktopApp) view(c *ui.Context) {
 					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 						ui.Text(c, "similar-images").FontSize(17).Bold().TextColor(t.Text)
 						ui.Row(c).PaddingX(6).PaddingY(1).Radius(4).Background(t.Surface).Border(1, t.Border).Children(func() {
-							ui.Text(c, "v0.1.0 Desktop").FontSize(10).Bold().TextColor(t.Accent)
+							ui.Text(c, fmt.Sprintf("v%s Desktop", search.AppVersion)).FontSize(10).Bold().TextColor(t.Accent)
 						})
 					})
 					ui.Text(c, "Visual Perceptual Search & Duplicate Clusters Deduplication").FontSize(11).TextColor(t.TextMuted)
@@ -544,7 +544,7 @@ func (a *DesktopApp) viewSearchTab(c *ui.Context) {
 								}
 								if a.queryFileSize > 0 {
 									ui.Text(c, "•").FontSize(11).TextColor(t.TextMuted)
-									ui.Text(c, formatBytes(a.queryFileSize)).FontSize(11).TextColor(t.TextMuted)
+									ui.Text(c, search.FormatBytes(a.queryFileSize)).FontSize(11).TextColor(t.TextMuted)
 								}
 							})
 							ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -772,7 +772,7 @@ func (a *DesktopApp) viewSearchTab(c *ui.Context) {
 
 								// File name and size
 								ui.Text(c, filepath.Base(m.Path)).Bold().FontSize(12).TextColor(t.Text)
-								ui.Text(c, formatBytes(m.FileSize)).FontSize(11).TextColor(t.TextMuted)
+								ui.Text(c, search.FormatBytes(m.FileSize)).FontSize(11).TextColor(t.TextMuted)
 								ui.Text(c, m.Path).FontSize(10).TextColor(t.TextMuted)
 
 								// Actions row: single row with icons and hover tooltips
@@ -817,7 +817,7 @@ func (a *DesktopApp) viewSearchTab(c *ui.Context) {
 
 							dimStr := fmt.Sprintf("%dx%d", m.Width, m.Height)
 							ui.Text(c, dimStr).TextColor(t.TextMuted).Width(95)
-							ui.Text(c, formatBytes(m.FileSize)).TextColor(t.TextMuted).Width(80)
+							ui.Text(c, search.FormatBytes(m.FileSize)).TextColor(t.TextMuted).Width(80)
 							ui.Text(c, filepath.Base(m.Path)).Bold().TextColor(t.Text).Width(160)
 							ui.Text(c, m.Path).FontSize(11).TextColor(t.TextMuted).Grow(1)
 
@@ -1247,7 +1247,7 @@ func (a *DesktopApp) viewClustersTab(c *ui.Context) {
 										})
 									})
 									ui.Text(c, filepath.Base(clusterItem.Canonical.Path)).Bold().FontSize(11).TextColor(t.Text)
-									dimStr := fmt.Sprintf("%dx%d • %s", clusterItem.Canonical.Width, clusterItem.Canonical.Height, formatBytes(clusterItem.Canonical.FileSize))
+									dimStr := fmt.Sprintf("%dx%d • %s", clusterItem.Canonical.Width, clusterItem.Canonical.Height, search.FormatBytes(clusterItem.Canonical.FileSize))
 									ui.Text(c, dimStr).FontSize(10).TextColor(t.TextMuted)
 									ui.Text(c, clusterItem.Canonical.Path).FontSize(9).TextColor(t.TextMuted)
 								})
@@ -1299,7 +1299,7 @@ func (a *DesktopApp) viewClustersTab(c *ui.Context) {
 											})
 										})
 										ui.Text(c, filepath.Base(dupItem.Path)).Bold().FontSize(11).TextColor(t.Text)
-										dimStr := fmt.Sprintf("%dx%d • %s", dupItem.Width, dupItem.Height, formatBytes(dupItem.FileSize))
+										dimStr := fmt.Sprintf("%dx%d • %s", dupItem.Width, dupItem.Height, search.FormatBytes(dupItem.FileSize))
 										ui.Text(c, dimStr).FontSize(10).TextColor(t.TextMuted)
 										ui.Text(c, dupItem.Path).FontSize(9).TextColor(t.TextMuted)
 									})
@@ -1426,14 +1426,15 @@ func (a *DesktopApp) setQueryImage(p string) {
 	}
 	thumbImg := search.CreateThumbnail(img, 240)
 	thumb := ui.NewBitmap(thumbImg)
+	a.mu.Lock()
 	a.lastBrowsedDir = filepath.Dir(p)
+	a.mu.Unlock()
 
 	updateFn := func() {
 		a.queryPath = p
 		a.queryDimensions = fmt.Sprintf("%d × %d", meta.Width, meta.Height)
 		a.queryFormat = meta.Format
 		a.queryFileSize = meta.FileSize
-		a.queryImgRaw = thumbImg
 		a.queryImgThumb = thumb
 
 		a.samplingMu.Lock()
@@ -1500,14 +1501,15 @@ func (a *DesktopApp) pivotToCandidate(p string) {
 
 	thumbImg := search.CreateThumbnail(img, 240)
 	thumb := ui.NewBitmap(thumbImg)
+	a.mu.Lock()
 	a.lastBrowsedDir = filepath.Dir(resolved)
+	a.mu.Unlock()
 
 	updateFn := func() {
 		a.queryPath = resolved
 		a.queryDimensions = fmt.Sprintf("%d × %d", meta.Width, meta.Height)
 		a.queryFormat = meta.Format
 		a.queryFileSize = meta.FileSize
-		a.queryImgRaw = thumbImg
 		a.queryImgThumb = thumb
 
 		a.samplingMu.Lock()
@@ -1546,7 +1548,9 @@ func (a *DesktopApp) setSearchDir(p string) {
 	if err == nil && !st.IsDir() {
 		p = filepath.Dir(p)
 	}
+	a.mu.Lock()
 	a.lastBrowsedDir = p
+	a.mu.Unlock()
 	updateFn := func() {
 		a.searchDir = p
 		a.samplingMu.Lock()
@@ -1562,6 +1566,12 @@ func (a *DesktopApp) setSearchDir(p string) {
 	}
 }
 
+func (a *DesktopApp) getLastBrowsedDir() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastBrowsedDir
+}
+
 func (a *DesktopApp) ensureSearchDir() (string, error) {
 	dir := expandPath(strings.TrimSpace(a.searchDir))
 	if dir != "" {
@@ -1570,7 +1580,7 @@ func (a *DesktopApp) ensureSearchDir() (string, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Title:       "Choose Search Target Directory for Query Candidate Sampling",
 		Directory:   true,
-		DefaultPath: a.lastBrowsedDir,
+		DefaultPath: a.getLastBrowsedDir(),
 	})
 	if err == nil && len(paths) > 0 {
 		a.setSearchDir(paths[0])
@@ -1744,7 +1754,9 @@ func (a *DesktopApp) setClusterDir(p string) {
 	if err == nil && !st.IsDir() {
 		p = filepath.Dir(p)
 	}
+	a.mu.Lock()
 	a.lastBrowsedDir = p
+	a.mu.Unlock()
 	updateFn := func() {
 		a.clusterDir = p
 	}
@@ -1778,7 +1790,7 @@ func (a *DesktopApp) pickQueryImage() {
 		defPath = a.searchDir
 	}
 	if defPath == "" {
-		defPath = a.lastBrowsedDir
+		defPath = a.getLastBrowsedDir()
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Title:       "Select Reference Query Image",
@@ -1798,7 +1810,7 @@ func (a *DesktopApp) pickSearchDir() {
 		if a.queryPath != "" {
 			defPath = filepath.Dir(a.queryPath)
 		} else {
-			defPath = a.lastBrowsedDir
+			defPath = a.getLastBrowsedDir()
 		}
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -1817,7 +1829,7 @@ func (a *DesktopApp) pickClusterDir() {
 		defPath = a.searchDir
 	}
 	if defPath == "" {
-		defPath = a.lastBrowsedDir
+		defPath = a.getLastBrowsedDir()
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Title:       "Choose Target Directory to Deduplicate",
@@ -1835,7 +1847,7 @@ func (a *DesktopApp) pickPreindexDir() {
 		defPath = a.searchDir
 	}
 	if defPath == "" {
-		defPath = a.lastBrowsedDir
+		defPath = a.getLastBrowsedDir()
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Title:       "Choose Directory for Cache Pre-indexing",
@@ -1843,7 +1855,9 @@ func (a *DesktopApp) pickPreindexDir() {
 		DefaultPath: defPath,
 	})
 	if err == nil && len(paths) > 0 {
+		a.mu.Lock()
 		a.lastBrowsedDir = paths[0]
+		a.mu.Unlock()
 		if a.win != nil {
 			a.win.Update(func() {
 				a.cacheDirInput = paths[0]
@@ -1910,7 +1924,17 @@ func (a *DesktopApp) executeSearch() {
 	})
 
 	a.thumbMu.Lock()
+	if a.searchThumbCancel != nil {
+		a.searchThumbCancel()
+		a.searchThumbCancel = nil
+	}
 	a.resultThumbs = make(map[string]ui.ImageSource)
+	var thumbCtx context.Context
+	if rep != nil && len(rep.Matches) > 0 {
+		var cancel context.CancelFunc
+		thumbCtx, cancel = context.WithCancel(context.Background())
+		a.searchThumbCancel = cancel
+	}
 	a.thumbMu.Unlock()
 
 	if a.win != nil {
@@ -1925,23 +1949,29 @@ func (a *DesktopApp) executeSearch() {
 		})
 	}
 
-	// Preload thumbnails asynchronously in background
+	// Preload thumbnails asynchronously in background, cancellable if a new search starts
 	if rep != nil && len(rep.Matches) > 0 {
-		go func(matches []search.MatchResult) {
+		go func(ctx context.Context, matches []search.MatchResult) {
 			for _, match := range matches {
+				if ctx.Err() != nil {
+					return
+				}
 				img, _, err := search.OpenImage(match.Path)
-				if err == nil {
-					thumbImg := search.CreateThumbnail(img, 240)
-					bm := ui.NewBitmap(thumbImg)
-					a.thumbMu.Lock()
+				if err != nil || ctx.Err() != nil {
+					continue
+				}
+				thumbImg := search.CreateThumbnail(img, 240)
+				bm := ui.NewBitmap(thumbImg)
+				a.thumbMu.Lock()
+				if ctx.Err() == nil {
 					a.resultThumbs[match.Path] = bm
-					a.thumbMu.Unlock()
-					if a.win != nil {
-						a.win.Update(func() {})
-					}
+				}
+				a.thumbMu.Unlock()
+				if ctx.Err() == nil && a.win != nil {
+					a.win.Update(func() {})
 				}
 			}
-		}(rep.Matches)
+		}(thumbCtx, rep.Matches)
 	}
 }
 
@@ -1994,11 +2024,10 @@ func (a *DesktopApp) executeClusters() {
 	a.clusterThumbs = make(map[string]ui.ImageSource)
 	a.thumbMu.Unlock()
 
-	a.clusterReport = rep
-	a.clusterPage = 0
-
 	if a.win != nil {
 		a.win.Update(func() {
+			a.clusterReport = rep
+			a.clusterPage = 0
 			a.clusterRunning = false
 			if err != nil {
 				a.clusterStatus = fmt.Sprintf("Clustering error: %v", err)
@@ -2007,6 +2036,8 @@ func (a *DesktopApp) executeClusters() {
 			}
 		})
 	} else {
+		a.clusterReport = rep
+		a.clusterPage = 0
 		a.clusterRunning = false
 		if err != nil {
 			a.clusterStatus = fmt.Sprintf("Clustering error: %v", err)
@@ -2181,47 +2212,66 @@ func (a *DesktopApp) refreshCacheStats() {
 	if a.win != nil {
 		a.win.Update(func() {
 			a.cacheStatsText = fmt.Sprintf("Entries: %d | Disk Size: %s | Location: %s",
-				stats.TotalEntries, formatBytes(stats.DBSizeBytes), stats.DBPath)
+				stats.TotalEntries, search.FormatBytes(stats.DBSizeBytes), stats.DBPath)
 		})
 	} else {
 		a.cacheStatsText = fmt.Sprintf("Entries: %d | Disk Size: %s | Location: %s",
-			stats.TotalEntries, formatBytes(stats.DBSizeBytes), stats.DBPath)
+			stats.TotalEntries, search.FormatBytes(stats.DBSizeBytes), stats.DBPath)
 	}
 }
 
 func (a *DesktopApp) openComparison(matchPath, score string, scoreVal float32, w, h int, size int64) {
-	qImg, qMeta, errQ := search.OpenImage(a.queryPath)
-	mImg, _, errM := search.OpenImage(matchPath)
-
-	var qThumb, mThumb ui.ImageSource
-	if errQ == nil {
-		qThumb = ui.NewBitmap(qImg)
+	queryPath := a.queryPath
+	loadFn := func() (ui.ImageSource, ui.ImageSource, string) {
+		qImg, qMeta, errQ := search.OpenImage(queryPath)
+		mImg, _, errM := search.OpenImage(matchPath)
+		var qThumb, mThumb ui.ImageSource
+		if errQ == nil {
+			qThumb = ui.NewBitmap(qImg)
+		}
+		if errM == nil {
+			mThumb = ui.NewBitmap(mImg)
+		}
+		qMetaStr := fmt.Sprintf("%dx%d | %s | %s", qMeta.Width, qMeta.Height, qMeta.Format, search.FormatBytes(qMeta.FileSize))
+		return qThumb, mThumb, qMetaStr
 	}
-	if errM == nil {
-		mThumb = ui.NewBitmap(mImg)
+
+	mMetaStr := fmt.Sprintf("%dx%d | %s", w, h, search.FormatBytes(size))
+	if a.win == nil {
+		qThumb, mThumb, qMetaStr := loadFn()
+		a.compareQueryThumb = qThumb
+		a.compareMatchThumb = mThumb
+		a.compareMatchPath = matchPath
+		a.compareScore = score
+		a.compareScoreVal = scoreVal
+		a.compareQueryMeta = qMetaStr
+		a.compareMatchMeta = mMetaStr
+		a.activeTab = 1
+		return
 	}
 
-	if a.win != nil {
+	a.compareQueryThumb = nil
+	a.compareMatchThumb = nil
+	a.compareMatchPath = matchPath
+	a.compareScore = score
+	a.compareScoreVal = scoreVal
+	a.compareQueryMeta = ""
+	a.compareMatchMeta = mMetaStr
+	a.activeTab = 1
+
+	go func() {
+		qThumb, mThumb, qMetaStr := loadFn()
 		a.win.Update(func() {
-			a.compareQueryThumb = qThumb
-			a.compareMatchThumb = mThumb
-			a.compareMatchPath = matchPath
-			a.compareScore = score
-			a.compareScoreVal = scoreVal
-			a.compareQueryMeta = fmt.Sprintf("%dx%d | %s | %s", qMeta.Width, qMeta.Height, qMeta.Format, formatBytes(qMeta.FileSize))
-			a.compareMatchMeta = fmt.Sprintf("%dx%d | %s", w, h, formatBytes(size))
-			a.activeTab = 1 // Switch to Comparison tab
+			if a.compareMatchPath == matchPath {
+				a.compareQueryThumb = qThumb
+				a.compareMatchThumb = mThumb
+				a.compareQueryMeta = qMetaStr
+			}
 		})
-	}
+	}()
 }
 
 func (a *DesktopApp) openFullView(path string) {
-	img, meta, err := search.OpenImage(path)
-	if err != nil {
-		return
-	}
-	bitmap := ui.NewBitmap(img)
-
 	contextType := "query"
 	matchIdx := -1
 	if a.searchReport != nil {
@@ -2242,20 +2292,44 @@ func (a *DesktopApp) openFullView(path string) {
 		prevTab = a.fullViewPrevTab
 	}
 
-	updateFn := func() {
+	if a.win == nil {
+		img, meta, err := search.OpenImage(path)
+		if err != nil {
+			return
+		}
 		a.fullViewPath = path
-		a.fullViewThumb = bitmap
-		a.fullViewMeta = fmt.Sprintf("%d × %d • %s • %s", meta.Width, meta.Height, strings.ToUpper(meta.Format), formatBytes(meta.FileSize))
+		a.fullViewThumb = ui.NewBitmap(img)
+		a.fullViewMeta = fmt.Sprintf("%d × %d • %s • %s", meta.Width, meta.Height, strings.ToUpper(meta.Format), search.FormatBytes(meta.FileSize))
 		a.fullViewContext = contextType
 		a.fullViewMatchIdx = matchIdx
 		a.fullViewPrevTab = prevTab
 		a.activeTab = 4
+		return
 	}
-	if a.win != nil {
-		a.win.Update(updateFn)
-	} else {
-		updateFn()
-	}
+
+	a.win.Update(func() {
+		a.fullViewPath = path
+		a.fullViewThumb = nil
+		a.fullViewMeta = ""
+		a.fullViewContext = contextType
+		a.fullViewMatchIdx = matchIdx
+		a.fullViewPrevTab = prevTab
+		a.activeTab = 4
+	})
+
+	go func() {
+		img, meta, err := search.OpenImage(path)
+		if err != nil {
+			return
+		}
+		bitmap := ui.NewBitmap(img)
+		a.win.Update(func() {
+			if a.fullViewPath == path {
+				a.fullViewThumb = bitmap
+				a.fullViewMeta = fmt.Sprintf("%d × %d • %s • %s", meta.Width, meta.Height, strings.ToUpper(meta.Format), search.FormatBytes(meta.FileSize))
+			}
+		})
+	}()
 }
 
 func (a *DesktopApp) clusterCandidates() []string {
@@ -2427,17 +2501,4 @@ func (a *DesktopApp) showInFileFinder(path string) {
 	} else {
 		updateState()
 	}
-}
-
-func formatBytes(bytes int64) string {
-	const unit = 1024
-	if bytes < unit {
-		return fmt.Sprintf("%d B", bytes)
-	}
-	div, exp := int64(unit), 0
-	for n := bytes / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }

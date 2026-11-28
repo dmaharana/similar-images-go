@@ -99,6 +99,29 @@ func TestCacheCoalescePreservesOtherMetrics(t *testing.T) {
 	if !bytes.Equal(rec.PaletteHistogram, paletteBytes) {
 		t.Errorf("palette histogram was lost: got %v", rec.PaletteHistogram)
 	}
+
+	// 3. File changes (new size/mtime) and only pHash is written: old palette must be cleared
+	newPHash := []byte{9, 9, 9, 9, 9, 9, 9, 9}
+	entry3 := &CacheEntry{
+		CanonicalPath: "/path/to/img1.jpg",
+		FileSize:      2048,
+		Mtime:         1700000100,
+		PHashHash:     newPHash,
+	}
+	if err := c.PutBatch([]*CacheEntry{entry3}); err != nil {
+		t.Fatalf("PutBatch 3 failed: %v", err)
+	}
+
+	recUpdated, err := c.Get("/path/to/img1.jpg", 2048, 1700000100)
+	if err != nil || recUpdated == nil {
+		t.Fatalf("expected updated record, got nil or err: %v", err)
+	}
+	if !bytes.Equal(recUpdated.PHashHash, newPHash) {
+		t.Errorf("expected new phash %v, got %v", newPHash, recUpdated.PHashHash)
+	}
+	if len(recUpdated.PaletteHistogram) != 0 {
+		t.Errorf("expected stale palette histogram to be cleared on file change, got %d bytes", len(recUpdated.PaletteHistogram))
+	}
 }
 
 func TestCacheBatchAndInvalidate(t *testing.T) {

@@ -263,22 +263,7 @@ func FindDuplicateClusters(
 	ds := NewDisjointSet(N)
 	pairTotal := (N * (N - 1)) / 2
 	var comparedPairs atomic.Int64
-
-	// Parallel pairwise evaluation
-	type pair struct {
-		i int
-		j int
-	}
-	pairCh := make(chan pair, 1000)
-
-	go func() {
-		for i := 0; i < N; i++ {
-			for j := i + 1; j < N; j++ {
-				pairCh <- pair{i: i, j: j}
-			}
-		}
-		close(pairCh)
-	}()
+	var nextRow atomic.Int64
 
 	var pairWg sync.WaitGroup
 	var dsMu sync.Mutex
@@ -287,16 +272,22 @@ func FindDuplicateClusters(
 		pairWg.Add(1)
 		go func() {
 			defer pairWg.Done()
-			for p := range pairCh {
-				score := eng.Similarity(validCandidates[p.i].Fingerprint, validCandidates[p.j].Fingerprint)
-				if score.MeetsThreshold(threshold) {
-					dsMu.Lock()
-					ds.Union(p.i, p.j)
-					dsMu.Unlock()
+			for {
+				i := int(nextRow.Add(1) - 1)
+				if i >= N {
+					return
 				}
-				done := int(comparedPairs.Add(1))
-				if progressFn != nil && done%100 == 0 {
-					progressFn(done, pairTotal, "clustering")
+				for j := i + 1; j < N; j++ {
+					score := eng.Similarity(validCandidates[i].Fingerprint, validCandidates[j].Fingerprint)
+					if score.MeetsThreshold(threshold) {
+						dsMu.Lock()
+						ds.Union(i, j)
+						dsMu.Unlock()
+					}
+					done := int(comparedPairs.Add(1))
+					if progressFn != nil && done%100 == 0 {
+						progressFn(done, pairTotal, "clustering")
+					}
 				}
 			}
 		}()

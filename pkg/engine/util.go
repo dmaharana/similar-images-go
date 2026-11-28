@@ -130,8 +130,39 @@ func rgbAt(img image.Image, x, y int) (float64, float64, float64) {
 	return float64(r >> 8), float64(g >> 8), float64(b >> 8)
 }
 
+var (
+	dctBasis32 = buildDCTBasis(32)
+	dctBasis64 = buildDCTBasis(64)
+)
+
+func buildDCTBasis(N int) []float64 {
+	basis := make([]float64, N*N)
+	scale0 := math.Sqrt(1.0 / float64(N))
+	scaleK := math.Sqrt(2.0 / float64(N))
+	for k := 0; k < N; k++ {
+		factor := scaleK
+		if k == 0 {
+			factor = scale0
+		}
+		for n := 0; n < N; n++ {
+			basis[k*N+n] = factor * math.Cos(math.Pi*float64(2*n+1)*float64(k)/(2.0*float64(N)))
+		}
+	}
+	return basis
+}
+
 // ComputeDCT2D performs a 2D Discrete Cosine Transform (DCT-II) on an N x N matrix.
 func ComputeDCT2D(input []float64, N int) []float64 {
+	var basis []float64
+	switch N {
+	case 32:
+		basis = dctBasis32
+	case 64:
+		basis = dctBasis64
+	default:
+		basis = buildDCTBasis(N)
+	}
+
 	temp := make([]float64, N*N)
 	output := make([]float64, N*N)
 
@@ -139,30 +170,24 @@ func ComputeDCT2D(input []float64, N int) []float64 {
 	for y := 0; y < N; y++ {
 		rowOffset := y * N
 		for k := 0; k < N; k++ {
+			kOffset := k * N
 			var sum float64
 			for n := 0; n < N; n++ {
-				sum += input[rowOffset+n] * math.Cos(math.Pi*float64(2*n+1)*float64(k)/(2.0*float64(N)))
+				sum += input[rowOffset+n] * basis[kOffset+n]
 			}
-			factor := math.Sqrt(2.0 / float64(N))
-			if k == 0 {
-				factor = math.Sqrt(1.0 / float64(N))
-			}
-			temp[rowOffset+k] = sum * factor
+			temp[rowOffset+k] = sum
 		}
 	}
 
 	// 1D DCT on columns of temp
 	for x := 0; x < N; x++ {
 		for k := 0; k < N; k++ {
+			kOffset := k * N
 			var sum float64
 			for n := 0; n < N; n++ {
-				sum += temp[n*N+x] * math.Cos(math.Pi*float64(2*n+1)*float64(k)/(2.0*float64(N)))
+				sum += temp[n*N+x] * basis[kOffset+n]
 			}
-			factor := math.Sqrt(2.0 / float64(N))
-			if k == 0 {
-				factor = math.Sqrt(1.0 / float64(N))
-			}
-			output[k*N+x] = sum * factor
+			output[k*N+x] = sum
 		}
 	}
 

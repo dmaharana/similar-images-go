@@ -80,4 +80,21 @@ func TestCliSearchAndClusterCommands(t *testing.T) {
 	if !strings.Contains(out.String(), `"cluster_count"`) {
 		t.Errorf("expected JSON cluster output, got: %s", out.String())
 	}
+
+	// Test --dry-run overrides --trash-duplicates
+	out.Reset()
+	errOut.Reset()
+	argsDryRun := []string{"cluster", "--no-cache", "--trash-duplicates", "--dry-run", tempDir}
+	if err := Run(argsDryRun, &out, &errOut, nil); err != nil {
+		t.Fatalf("cluster dry-run failed: %v", err)
+	}
+	if _, err := os.Stat(img1); err != nil {
+		t.Errorf("expected img1 to remain during --dry-run: %v", err)
+	}
+	if _, err := os.Stat(img2); err != nil {
+		t.Errorf("expected img2 to remain during --dry-run: %v", err)
+	}
+	if !strings.Contains(out.String(), "Dry-run mode") {
+		t.Errorf("expected dry-run message, got: %s", out.String())
+	}
 }

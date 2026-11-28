@@ -309,14 +309,14 @@ func (c *Cache) PutBatch(entries []*CacheEntry) error {
 	ON CONFLICT(canonical_path) DO UPDATE SET
 		file_size = excluded.file_size,
 		mtime = excluded.mtime,
-		width = COALESCE(excluded.width, fingerprints.width),
-		height = COALESCE(excluded.height, fingerprints.height),
-		format = COALESCE(excluded.format, fingerprints.format),
-		phash_hash = COALESCE(excluded.phash_hash, fingerprints.phash_hash),
-		pdq_hash = COALESCE(excluded.pdq_hash, fingerprints.pdq_hash),
-		wavelet_hash = COALESCE(excluded.wavelet_hash, fingerprints.wavelet_hash),
-		dhash_hash = COALESCE(excluded.dhash_hash, fingerprints.dhash_hash),
-		palette_histogram = COALESCE(excluded.palette_histogram, fingerprints.palette_histogram);
+		width = CASE WHEN fingerprints.file_size = excluded.file_size AND fingerprints.mtime = excluded.mtime THEN COALESCE(excluded.width, fingerprints.width) ELSE excluded.width END,
+		height = CASE WHEN fingerprints.file_size = excluded.file_size AND fingerprints.mtime = excluded.mtime THEN COALESCE(excluded.height, fingerprints.height) ELSE excluded.height END,
+		format = CASE WHEN fingerprints.file_size = excluded.file_size AND fingerprints.mtime = excluded.mtime THEN COALESCE(excluded.format, fingerprints.format) ELSE excluded.format END,
+		phash_hash = CASE WHEN fingerprints.file_size = excluded.file_size AND fingerprints.mtime = excluded.mtime THEN COALESCE(excluded.phash_hash, fingerprints.phash_hash) ELSE excluded.phash_hash END,
+		pdq_hash = CASE WHEN fingerprints.file_size = excluded.file_size AND fingerprints.mtime = excluded.mtime THEN COALESCE(excluded.pdq_hash, fingerprints.pdq_hash) ELSE excluded.pdq_hash END,
+		wavelet_hash = CASE WHEN fingerprints.file_size = excluded.file_size AND fingerprints.mtime = excluded.mtime THEN COALESCE(excluded.wavelet_hash, fingerprints.wavelet_hash) ELSE excluded.wavelet_hash END,
+		dhash_hash = CASE WHEN fingerprints.file_size = excluded.file_size AND fingerprints.mtime = excluded.mtime THEN COALESCE(excluded.dhash_hash, fingerprints.dhash_hash) ELSE excluded.dhash_hash END,
+		palette_histogram = CASE WHEN fingerprints.file_size = excluded.file_size AND fingerprints.mtime = excluded.mtime THEN COALESCE(excluded.palette_histogram, fingerprints.palette_histogram) ELSE excluded.palette_histogram END;
 	`)
 	if err != nil {
 		return fmt.Errorf("failed to prepare upsert: %w", err)

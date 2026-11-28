@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"image"
 	"math/bits"
 )
@@ -87,14 +86,4 @@ func (e *DHashEngine) Similarity(f1, f2 Fingerprint) SimilarityScore {
 	dist := bits.OnesCount64(df1.H^df2.H) + bits.OnesCount64(df1.V^df2.V)
 	score := (1.0 - (float32(dist) / 128.0)) * 100.0
 	return NewSimilarityScore(score)
-}
-
-func (e *DHashEngine) FormatDistance(f1, f2 Fingerprint) string {
-	df1, ok1 := f1.(DHashFingerprint)
-	df2, ok2 := f2.(DHashFingerprint)
-	if !ok1 || !ok2 {
-		return "N/A"
-	}
-	dist := bits.OnesCount64(df1.H^df2.H) + bits.OnesCount64(df1.V^df2.V)
-	return fmt.Sprintf("%d/128 bits", dist)
 }

@@ -116,9 +116,9 @@ func TestFormatBytes(t *testing.T) {
 		{1024 * 1024 * 2, "2.0 MB"},
 	}
 	for _, tc := range cases {
-		got := formatBytes(tc.in)
+		got := search.FormatBytes(tc.in)
 		if got != tc.want {
-			t.Errorf("formatBytes(%d) = %s, want %s", tc.in, got, tc.want)
+			t.Errorf("search.FormatBytes(%d) = %s, want %s", tc.in, got, tc.want)
 		}
 	}
 }

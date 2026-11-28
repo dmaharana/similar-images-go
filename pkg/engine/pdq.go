@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"image"
 	"math/bits"
 )
@@ -105,17 +104,4 @@ func (e *PDQEngine) Similarity(f1, f2 Fingerprint) SimilarityScore {
 
 	score := (1.0 - (float32(dist) / 256.0)) * 100.0
 	return NewSimilarityScore(score)
-}
-
-func (e *PDQEngine) FormatDistance(f1, f2 Fingerprint) string {
-	p1, ok1 := f1.(PDQFingerprint)
-	p2, ok2 := f2.(PDQFingerprint)
-	if !ok1 || !ok2 {
-		return "N/A"
-	}
-	dist := bits.OnesCount64(p1.Words[0]^p2.Words[0]) +
-		bits.OnesCount64(p1.Words[1]^p2.Words[1]) +
-		bits.OnesCount64(p1.Words[2]^p2.Words[2]) +
-		bits.OnesCount64(p1.Words[3]^p2.Words[3])
-	return fmt.Sprintf("%d/256 bits", dist)
 }
