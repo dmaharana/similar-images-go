@@ -25,6 +25,7 @@ import (
 	"similar-images/pkg/cache"
 	"similar-images/pkg/cluster"
 	"similar-images/pkg/engine"
+	"similar-images/pkg/faces"
 	"similar-images/pkg/search"
 )
 
@@ -122,6 +123,19 @@ type DesktopApp struct {
 	timelineExpanded    map[string]bool
 	timelinePageLimit   map[string]int
 
+	// Faces tab state
+	facesDir           string
+	facesRecursive     bool
+	facesThreshold     float64
+	facesLastThreshold float64
+	facesRunning       bool
+	facesStatus        string
+	facesReport        *faces.FaceReport
+	selectedFaceID     int
+	faceRenameInput    string
+	faceCropThumbs     map[string]ui.ImageSource
+	faceImageThumbs    map[string]ui.ImageSource
+
 	// Cache tab state
 	cacheStatsText string
 	cacheDirInput  string
@@ -164,7 +178,11 @@ func NewDesktopApp() *DesktopApp {
 		timelineThumbs:    make(map[string]ui.ImageSource),
 		timelineExpanded:  make(map[string]bool),
 		timelinePageLimit: make(map[string]int),
-		sampledIndex:     -1,
+		facesRecursive:    true,
+		facesThreshold:    float64(faces.DefaultClusterThreshold),
+		faceCropThumbs:    make(map[string]ui.ImageSource),
+		faceImageThumbs:   make(map[string]ui.ImageSource),
+		sampledIndex:      -1,
 	}
 }
 
@@ -433,7 +451,7 @@ func (a *DesktopApp) view(c *ui.Context) {
 				ui.Row(c).Grow(1) // Spacer
 
 				// Navigation Tabs
-				ui.Tabs(c, &a.activeTab, "Visual Search", "Comparison View", "Duplicate Clusters", "Timeline", "Fingerprint Cache", "Full View")
+				ui.Tabs(c, &a.activeTab, "Visual Search", "Comparison View", "Duplicate Clusters", "Timeline", "Fingerprint Cache", "Full View", "Faces")
 
 				// Theme Switcher Button
 				themeBtnLabel := "☀️ Light"
@@ -472,6 +490,8 @@ func (a *DesktopApp) view(c *ui.Context) {
 						a.viewTimelineTab(c)
 					case 4:
 						a.viewCacheTab(c)
+					case 6:
+						a.viewFacesTab(c)
 					}
 				})
 			}
@@ -983,6 +1003,8 @@ func (a *DesktopApp) viewFullViewTab(c *ui.Context) {
 					headerTitle = "Duplicate Cluster Image"
 				} else if a.fullViewContext == "timeline" {
 					headerTitle = "Timeline Photo"
+				} else if a.fullViewContext == "faces" {
+					headerTitle = "Face Match Photo"
 				} else if a.fullViewPath == a.queryPath {
 					headerTitle = "Reference Query Image"
 				}
@@ -1001,6 +1023,8 @@ func (a *DesktopApp) viewFullViewTab(c *ui.Context) {
 				backBtnText = "← Back to Duplicate Clusters"
 			} else if a.fullViewPrevTab == 3 {
 				backBtnText = "← Back to Timeline"
+			} else if a.fullViewPrevTab == 6 {
+				backBtnText = "← Back to Faces"
 			}
 			if ui.Button(c, backBtnText).Clicked() {
 				a.activeTab = a.fullViewPrevTab
@@ -1802,6 +1826,8 @@ func (a *DesktopApp) handleFileDrop(p string) {
 			a.setClusterDir(p)
 		} else if a.activeTab == 3 {
 			a.setTimelineDir(p)
+		} else if a.activeTab == 6 {
+			a.setFacesDir(p)
 		} else {
 			a.setSearchDir(p)
 		}
@@ -2237,12 +2263,12 @@ func (a *DesktopApp) refreshCacheStats() {
 	}
 	if a.win != nil {
 		a.win.Update(func() {
-			a.cacheStatsText = fmt.Sprintf("Entries: %d | Disk Size: %s | Location: %s",
-				stats.TotalEntries, search.FormatBytes(stats.DBSizeBytes), stats.DBPath)
+			a.cacheStatsText = fmt.Sprintf("Entries: %d | Face Scans: %d | Faces: %d | Disk Size: %s | Location: %s",
+				stats.TotalEntries, stats.TotalFaceScans, stats.TotalFaces, search.FormatBytes(stats.DBSizeBytes), stats.DBPath)
 		})
 	} else {
-		a.cacheStatsText = fmt.Sprintf("Entries: %d | Disk Size: %s | Location: %s",
-			stats.TotalEntries, search.FormatBytes(stats.DBSizeBytes), stats.DBPath)
+		a.cacheStatsText = fmt.Sprintf("Entries: %d | Face Scans: %d | Faces: %d | Disk Size: %s | Location: %s",
+			stats.TotalEntries, stats.TotalFaceScans, stats.TotalFaces, search.FormatBytes(stats.DBSizeBytes), stats.DBPath)
 	}
 }
 
@@ -2310,6 +2336,8 @@ func (a *DesktopApp) openFullView(path string) {
 		contextType = "cluster"
 	} else if a.activeTab == 3 || (a.activeTab == 5 && a.fullViewPrevTab == 3) {
 		contextType = "timeline"
+	} else if a.activeTab == 6 || (a.activeTab == 5 && a.fullViewPrevTab == 6) {
+		contextType = "faces"
 	} else if a.searchReport != nil {
 		for i, m := range a.searchReport.Matches {
 			if m.Path == path {
@@ -2384,6 +2412,32 @@ func (a *DesktopApp) timelineCandidates() []string {
 }
 
 func (a *DesktopApp) fullViewPickRandom() {
+	if a.fullViewContext == "faces" || a.fullViewPrevTab == 6 {
+		candidates := a.faceCandidates()
+		if len(candidates) > 1 {
+			var newIdx int
+			curIdx := -1
+			for i, p := range candidates {
+				if p == a.fullViewPath {
+					curIdx = i
+					break
+				}
+			}
+			if curIdx >= 0 {
+				offset := rand.IntN(len(candidates) - 1)
+				if offset >= curIdx {
+					newIdx = offset + 1
+				} else {
+					newIdx = offset
+				}
+			} else {
+				newIdx = rand.IntN(len(candidates))
+			}
+			a.openFullView(candidates[newIdx])
+			return
+		}
+	}
+
 	if a.fullViewContext == "timeline" || a.fullViewPrevTab == 3 {
 		candidates := a.timelineCandidates()
 		if len(candidates) > 1 {
@@ -2460,6 +2514,22 @@ func (a *DesktopApp) fullViewPickRandom() {
 }
 
 func (a *DesktopApp) fullViewPickNext() {
+	if a.fullViewContext == "faces" || a.fullViewPrevTab == 6 {
+		candidates := a.faceCandidates()
+		if len(candidates) > 0 {
+			curIdx := -1
+			for i, p := range candidates {
+				if p == a.fullViewPath {
+					curIdx = i
+					break
+				}
+			}
+			nextIdx := (curIdx + 1) % len(candidates)
+			a.openFullView(candidates[nextIdx])
+			return
+		}
+	}
+
 	if a.fullViewContext == "timeline" || a.fullViewPrevTab == 3 {
 		candidates := a.timelineCandidates()
 		if len(candidates) > 0 {
@@ -2509,6 +2579,22 @@ func (a *DesktopApp) fullViewPickNext() {
 }
 
 func (a *DesktopApp) fullViewPickPrev() {
+	if a.fullViewContext == "faces" || a.fullViewPrevTab == 6 {
+		candidates := a.faceCandidates()
+		if len(candidates) > 0 {
+			curIdx := 0
+			for i, p := range candidates {
+				if p == a.fullViewPath {
+					curIdx = i
+					break
+				}
+			}
+			prevIdx := (curIdx - 1 + len(candidates)) % len(candidates)
+			a.openFullView(candidates[prevIdx])
+			return
+		}
+	}
+
 	if a.fullViewContext == "timeline" || a.fullViewPrevTab == 3 {
 		candidates := a.timelineCandidates()
 		if len(candidates) > 0 {

@@ -44,9 +44,11 @@ type CacheEntry struct {
 
 // CacheStats provides information about the persistent SQLite database.
 type CacheStats struct {
-	TotalEntries int    `json:"total_entries"`
-	DBSizeBytes  int64  `json:"db_size_bytes"`
-	DBPath       string `json:"db_path"`
+	TotalEntries   int    `json:"total_entries"`
+	TotalFaceScans int    `json:"total_face_scans"`
+	TotalFaces     int    `json:"total_faces"`
+	DBSizeBytes    int64  `json:"db_size_bytes"`
+	DBPath         string `json:"db_path"`
 }
 
 // Cache manages persistent fingerprint caching with SQLite WAL mode.
@@ -141,7 +143,7 @@ func (c *Cache) initSchema() error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize schema: %w", err)
 	}
-	return nil
+	return c.initFacesSchema()
 }
 
 // Close closes the database connection.
@@ -357,9 +359,15 @@ func (c *Cache) PutBatch(entries []*CacheEntry) error {
 	return tx.Commit()
 }
 
-// Invalidate removes a file's fingerprint from the cache.
+// Invalidate removes a file's fingerprint and cached face records from the cache.
 func (c *Cache) Invalidate(canonicalPath string) error {
-	_, err := c.db.Exec("DELETE FROM fingerprints WHERE canonical_path = ?;", canonicalPath)
+	if _, err := c.db.Exec("DELETE FROM fingerprints WHERE canonical_path = ?;", canonicalPath); err != nil {
+		return err
+	}
+	if _, err := c.db.Exec("DELETE FROM faces WHERE canonical_path = ?;", canonicalPath); err != nil {
+		return err
+	}
+	_, err := c.db.Exec("DELETE FROM face_scans WHERE canonical_path = ?;", canonicalPath)
 	return err
 }
 
@@ -372,6 +380,9 @@ func (c *Cache) Stats() (CacheStats, error) {
 		return stats, err
 	}
 	stats.TotalEntries = count
+
+	_ = c.db.QueryRow("SELECT COUNT(*) FROM face_scans;").Scan(&stats.TotalFaceScans)
+	_ = c.db.QueryRow("SELECT COUNT(*) FROM faces;").Scan(&stats.TotalFaces)
 
 	if c.dbPath != ":memory:" {
 		fi, err := os.Stat(c.dbPath)
